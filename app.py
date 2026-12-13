@@ -500,34 +500,35 @@ def admin_required(fn):
 
 STYLE = """
 <style>
-@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap');
-*{box-sizing:border-box}body{margin:0;background:#090909;color:#f5f5f5;font-family:Cairo,Arial;direction:rtl}
-.wrap{max-width:1180px;margin:35px auto;padding:0 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
-h1{font-size:25px;margin:0;color:#ff304f}.muted{color:#999;font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:13px;margin:24px 0}
-.card,.panel{background:#121212;border:1px solid #292929;border-radius:16px;padding:18px;box-shadow:0 8px 30px #0005}
-.num{font-size:30px;font-weight:800;color:#ff304f}.label{color:#aaa;font-size:13px}
-.panel{margin:16px 0}.panel h2{font-size:18px;margin:0 0 14px}
-input,textarea{width:100%;padding:12px;border-radius:10px;border:1px solid #333;background:#080808;color:#fff;font:inherit;margin:6px 0 12px}
-textarea{min-height:80px;resize:vertical}button,.btn{border:0;border-radius:10px;padding:10px 16px;background:#e51d42;color:white;font:inherit;font-weight:700;cursor:pointer;text-decoration:none;display:inline-block}
-.btn.green{background:#168b54}.btn.gray{background:#333}.btn.danger{background:#a81830}
-table{width:100%;border-collapse:collapse;font-size:13px}td,th{text-align:right;padding:10px;border-bottom:1px solid #292929;vertical-align:top}
-a{color:#ff7188}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:650px){.row{grid-template-columns:1fr}}
-.flash{padding:10px;background:#242424;border-radius:9px;margin:10px 0}.pill{font-size:11px;color:#aaa}
+@import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap');
+:root{--line:#302326;--red:#a92d43;--red2:#c13a52;--muted:#9a9294}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 85% -10%,#32131b 0,transparent 34%),#080808;color:#f4eff0;font-family:Cairo,Arial;direction:rtl}
+.wrap{max-width:1180px;margin:32px auto;padding:0 18px}.top{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;padding:18px 20px;background:#100d0e;border:1px solid var(--line);border-radius:20px}
+.brand{display:flex;align-items:center;gap:13px}.brand-mark{width:48px;height:48px;border-radius:15px;background:linear-gradient(145deg,#bd4058,#641b2a);display:grid;place-items:center;font-size:23px}
+h1{font-size:24px;margin:0;color:#e6b1ba}.muted{color:var(--muted);font-size:13px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:13px;margin:20px 0}
+.card,.panel{background:linear-gradient(145deg,#151112,#0f0e0e);border:1px solid var(--line);border-radius:18px;padding:19px;box-shadow:0 10px 34px #0006}
+.num{font-size:30px;font-weight:900;color:#c65369}.label{color:#aaa0a2;font-size:13px}.panel{margin:16px 0}.panel h2{font-size:18px;margin:0 0 16px;color:#eee4e6}
+input,textarea{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #3b2a2e;background:#090808;color:#fff;font:inherit;margin:7px 0 13px}input:focus,textarea:focus{border-color:#a94358;outline:none}textarea{min-height:88px;resize:vertical}
+button,.btn{border:0;border-radius:11px;padding:10px 17px;background:var(--red);color:white;font:inherit;font-weight:800;cursor:pointer;text-decoration:none;display:inline-block;transition:.18s}button:hover,.btn:hover{background:var(--red2)}.btn.green{background:#245b43}.btn.gray{background:#292426}.btn.danger{background:#782538}
+table{width:100%;border-collapse:collapse;font-size:13px;min-width:650px}td,th{text-align:right;padding:12px 10px;border-bottom:1px solid #302629;vertical-align:middle}th{color:#d8b4bb}.table-wrap{overflow-x:auto}a{color:#dc8292}.row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.copy-btn{padding:7px 12px;font-size:12px;background:#642332;margin-top:7px}.copy-state{display:block;color:#91c9a7;font-size:11px;min-height:17px}.toolbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:12px}.toolbar input{margin:0;max-width:340px}
+.flash{padding:11px 14px;background:#211317;border:1px solid #58303a;border-radius:11px;margin:12px 0;color:#f0c5cd}.pill{font-size:11px;color:#aaa}.footer{padding:18px;text-align:center;color:#777;font-size:12px}
+@media(max-width:650px){.wrap{margin:16px auto;padding:0 12px}.row{grid-template-columns:1fr}.top{padding:15px}.panel{padding:15px}.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.num{font-size:25px}}
 </style>
 """
 
 LOGIN_HTML = """<!doctype html><html lang="ar"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>دخول الإدارة</title>""" + STYLE + """
 <div class="wrap" style="max-width:430px;margin-top:12vh"><div class="panel">
-<h1>🔐 لوحة مدير الملفات</h1><p class="muted">تسجيل دخول المدير</p>
+<h1>NOIR FILES</h1><p class="muted">بوابة دخول الإدارة الآمنة</p><p class="muted">تسجيل دخول المدير</p>
 {% with messages=get_flashed_messages() %}{% for m in messages %}<div class="flash">{{m}}</div>{% endfor %}{% endwith %}
 <form method="post"><label>كلمة مرور الإدارة</label><input type="password" name="password" required>
 <button style="width:100%">دخول</button></form></div></div></html>"""
 
 DASH_HTML = """<!doctype html><html lang="ar"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>File Manager Admin</title>""" + STYLE + """
+<title>NOIR FILES | مركز إدارة الملفات</title>""" + STYLE + """
 <div class="wrap">
-<div class="top"><div><h1>📁 مدير الملفات</h1><div class="muted">لوحة تحكم البوت وحالة النظام</div></div>
+<div class="top"><div class="brand"><div class="brand-mark">✦</div><div><h1>NOIR FILES</h1><div class="muted">مركز إدارة الملفات • روابطك في مكان واحد</div></div></div>
 <a class="btn gray" href="{{url_for('logout')}}">تسجيل الخروج</a></div>
 {% with messages=get_flashed_messages() %}{% for m in messages %}<div class="flash">{{m}}</div>{% endfor %}{% endwith %}
 <div class="grid">
@@ -546,10 +547,11 @@ DASH_HTML = """<!doctype html><html lang="ar"><meta charset="utf-8"><meta name="
 <button>رفع الملف وإنشاء رابط تيليجرام</button>
 </form><p class="muted">يرفع الملف إلى تيليجرام أولاً ثم يحفظ file_id في قاعدة البيانات. حد الرفع مضبوط على 48MB.</p>
 </div>
-<div class="panel"><h2>📂 الملفات المرفوعة</h2>
-{% if files %}<table><tr><th>الاسم</th><th>الوصف</th><th>التحميلات</th><th>الرابط</th><th>إجراء</th></tr>
+<div class="panel"><h2>📂 مكتبة الملفات</h2>
+<div class="toolbar"><input id="fileSearch" type="search" placeholder="ابحث باسم الملف أو الوصف..." oninput="filterFiles()"><span class="muted">انسخ الرابط مباشرة</span></div>
+{% if files %}<div class="table-wrap"><table id="filesTable"><tr><th>الاسم</th><th>الوصف</th><th>التحميلات</th><th>الرابط</th><th>إجراء</th></tr>
 {% for f in files %}<tr><td>{{f.file_name}}</td><td>{{f.description or '—'}}</td><td>{{f.downloads}}</td>
-<td><a href="{{f.link}}" target="_blank">فتح الرابط</a><br><span class="pill">{{f.created_at}}</span></td>
+<td><a href="{{f.link}}" target="_blank" rel="noopener">فتح الرابط</a><br><button type="button" class="copy-btn" data-copy="{{f.link}}" onclick="copyValue(this)">نسخ الرابط</button><span class="copy-state" aria-live="polite"></span><br><span class="pill">{{f.created_at}}</span></td>
 <td><form method="post" action="{{url_for('delete_file',fid=f.id)}}" onsubmit="return confirm('حذف الملف؟')"><button class="danger">حذف</button></form></td></tr>{% endfor %}</table>
 {% else %}<p class="muted">لا توجد ملفات حتى الآن.</p>{% endif %}</div>
 <div class="panel"><h2>📢 قنوات الاشتراك الإجباري</h2>
@@ -567,8 +569,11 @@ DASH_HTML = """<!doctype html><html lang="ar"><meta charset="utf-8"><meta name="
 <div class="panel"><h2>👥 آخر المستخدمين</h2>{% if users %}<table><tr><th>ID</th><th>الاسم</th><th>المعرف</th><th>آخر ظهور</th><th>الحالة</th><th>إجراء</th></tr>
 {% for u in users %}<tr><td>{{u.user_id}}</td><td>{{u.first_name}}</td><td>{{'@'+u.username if u.username else '—'}}</td><td>{{u.last_seen}}</td>
 <td>{{'محظور' if u.is_blocked else 'نشط'}}</td><td><form method="post" action="{{url_for('toggle_user',uid=u.user_id)}}"><button class="{{'green' if u.is_blocked else 'danger'}}">{{'فك الحظر' if u.is_blocked else 'حظر'}}</button></form></td></tr>{% endfor %}</table>{% else %}<p class="muted">لا يوجد مستخدمون.</p>{% endif %}</div>
-<div class="muted">الحالة: يعمل خادم الويب • قاعدة البيانات: SQLite • وقت الخادم: {{time}}</div>
-</div></html>"""
+<div class="footer">NOIR FILES • مساحة إدارة ملفاتك وروابطك<br><span class="muted">الخادم يعمل • قاعدة البيانات: SQLite • {{time}}</span></div>
+</div><script>
+async function copyValue(b){const v=b.dataset.copy,s=b.nextElementSibling;try{if(navigator.clipboard&&window.isSecureContext)await navigator.clipboard.writeText(v);else{const t=document.createElement("textarea");t.value=v;t.style.position="fixed";document.body.appendChild(t);t.select();if(!document.execCommand("copy"))throw Error();t.remove()}s.textContent="✓ تم نسخ الرابط";b.textContent="تم النسخ";setTimeout(()=>{s.textContent="";b.textContent="نسخ الرابط"},2200)}catch(e){s.textContent="تعذر النسخ؛ اضغط مطولاً على الرابط"}}
+function filterFiles(){const q=document.getElementById("fileSearch").value.toLowerCase();document.querySelectorAll("#filesTable tr:not(:first-child)").forEach(r=>r.style.display=r.innerText.toLowerCase().includes(q)?"":"none")}
+</script></html>"""
 
 
 @app.route("/")
