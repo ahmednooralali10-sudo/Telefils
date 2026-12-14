@@ -13,6 +13,7 @@ Optional:
   PORT            Render supplies this automatically
 """
 import os
+import re
 import time
 import json
 import html
@@ -146,6 +147,16 @@ def answer_callback(callback_id, text="", alert=False):
         log.warning("callback answer failed: %s", exc)
 
 
+def edit_message_text(chat_id, message_id, text, keyboard=None):
+    data = {"chat_id": chat_id, "message_id": message_id, "text": text, "parse_mode": "HTML",
+            "disable_web_page_preview": True}
+    if keyboard:
+        data["reply_markup"] = json.dumps(keyboard, ensure_ascii=False)
+    else:
+        data["reply_markup"] = json.dumps({"inline_keyboard": []})
+    return tg("editMessageText", data)
+
+
 def user_keyboard():
     return {"inline_keyboard": [[
         {"text": "📂 ملفاتي", "callback_data": "myfiles", "style": "primary"},
@@ -248,19 +259,62 @@ def get_required_channels():
         return con.execute("SELECT * FROM channels ORDER BY id").fetchall()
 
 
-def check_subscription(user_id):
-    channels = get_required_channels()
-    for channel in channels:
+def normalize_channel_input(raw):
+    value = (raw or "").strip().replace("https://", "").replace("http://", "").replace("www.", "")
+    if value.startswith("t.me/"):
+        value = value[5:].split("/", 1)[0].split("?", 1)[0]
+    if value.startswith("@"):
+        return value
+    if value.startswith("-100") and value[1:].isdigit():
+        return value
+    if value.startswith("-") and value[1:].isdigit():
+        return value
+    if re.fullmatch(r"[A-Za-z0-9_]{5,}", value):
+        return "@" + value
+    raise ValueError("أدخل @username أو رابط t.me للقناة العامة، أو رقم -100 للقناة الخاصة.")
+
+
+def channel_diagnostics(chat_id):
+    info = tg("getChat", {"chat_id": chat_id})
+    if info.get("type") != "channel":
+        raise RuntimeError("المعرّف ليس قناة Telegram.")
+    me = tg("getMe")
+    bot_member = tg("getChatMember", {"chat_id": info["id"], "user_id": me["id"]})
+    if bot_member.get("status") not in ("creator", "administrator"):
+        raise RuntimeError("البوت ليس مشرفاً في القناة. ارفعه مشرفاً ثم أعد المحاولة.")
+    return info
+
+
+def check_subscription_details(user_id):
+    failed = []
+    for channel in get_required_channels():
         try:
-            member = tg("getChatMember", {"chat_id": channel["chat_id"], "user_id": user_id})
-            status = member.get("status")
-            if status not in ("creator", "administrator", "member") and not member.get("is_member", False):
-                return False
+            member = tg("getChatMember", {"chat_id": channel["chat_id"], "user_id": int(user_id)})
+            status = member.get("status", "unknown")
+            joined = status in ("creator", "administrator", "member")
+            if status == "restricted":
+                joined = bool(member.get("is_member", False))
+            if not joined:
+                failed.append({"title": channel["title"], "chat_id": channel["chat_id"],
+                               "reason": "حالة العضوية: " + status})
         except Exception as exc:
-            log.warning("cannot check channel %s: %s", channel["chat_id"], exc)
-            # Fail closed: bot must be an admin in each required channel.
-            return False
-    return True
+            log.exception("subscription check failed for %s", channel["chat_id"])
+            failed.append({"title": channel["title"], "chat_id": channel["chat_id"],
+                           "reason": str(exc)})
+    return len(failed) == 0, failed
+
+
+def check_subscription(user_id):
+    return check_subscription_details(user_id)[0]
+
+
+def subscription_error_text(failed):
+    lines = ["❌ <b>لم يكتمل التحقق من الاشتراك.</b>"]
+    for item in failed:
+        lines.append("• <b>{}</b>: {}".format(html.escape(item["title"] or item["chat_id"]),
+                                               html.escape(item["reason"][:220])))
+    lines.append("\\nتأكد من القناة الصحيحة وصلاحية البوت كمشرف.")
+    return "\\n".join(lines)
 
 
 def subscription_keyboard(token):
@@ -310,18 +364,22 @@ def handle_start(message, payload=""):
         send_message(uid, "⛔ تم إيقاف وصولك إلى البوت.")
         return
 
+    with db() as con:
+        maintenance = con.execute("SELECT value FROM settings WHERE key='maintenance'").fetchone()
+    if maintenance and maintenance["value"] == "1" and not is_admin(uid):
+        send_message(uid, "🛠 البوت تحت الصيانة حالياً. حاول لاحقاً.")
+        return
+
     if payload.startswith("f_"):
         token = payload[2:]
         item = get_file(token)
         if not item:
             send_message(uid, "❌ هذا الرابط غير صالح أو أن الملف لم يعد متاحاً.")
             return
-        if not check_subscription(uid):
-            send_message(
-                uid,
-                "🔒 <b>اشتراك إجباري</b>\n\nاشترك في القنوات الظاهرة بالأسفل، ثم اضغط زر التحقق الأخضر للحصول على الملف.",
-                subscription_keyboard(token)
-            )
+        ok, failed = check_subscription_details(uid)
+        if not ok:
+            send_message(uid, "🔒 <b>اشتراك إجباري</b>\n\nاشترك في القنوات ثم اضغط تحقق.\n\n" + subscription_error_text(failed),
+                         subscription_keyboard(token))
             return
         deliver_file(uid, token, uid)
         return
@@ -386,26 +444,25 @@ def handle_update(update):
             if text.startswith("/addchannel"):
                 parts = text.split(maxsplit=2)
                 if len(parts) < 3:
-                    send_message(chat["id"], "الاستخدام:\n/addchannel @channel https://t.me/channel\nأو استخدم chat_id للقناة الخاصة مع رابط دعوة.")
-                    return
-                channel_id, invite_url = parts[1].strip(), parts[2].strip()
-                if not invite_url.startswith("https://t.me/"):
-                    send_message(chat["id"], "❌ رابط القناة يجب أن يبدأ بـ https://t.me/")
+                    send_message(chat["id"], "الاستخدام: /addchannel @channel https://t.me/channel\\nللقناة الخاصة استخدم -100... مع رابط الدعوة.")
                     return
                 try:
-                    info = tg("getChat", {"chat_id": channel_id})
-                    title = info.get("title") or info.get("username") or channel_id
+                    requested = normalize_channel_input(parts[1])
+                    invite_url = parts[2].strip()
+                    if not invite_url.startswith("https://t.me/"):
+                        raise ValueError("رابط الانضمام يجب أن يبدأ بـ https://t.me/")
+                    info = channel_diagnostics(requested)
+                    cid = str(info["id"])
+                    title = info.get("title") or info.get("username") or cid
                     with db() as con:
-                        con.execute("INSERT INTO channels(chat_id,title,invite_url) VALUES(?,?,?)",
-                                    (channel_id, title, invite_url))
-                        con.execute("""INSERT OR IGNORE INTO broadcast_chats(chat_id,title,chat_type,first_seen,last_seen)
-                                      VALUES(?,?,?,?,?)""",
-                                    (int(info["id"]), title, info.get("type", "channel"), now(), now()))
-                    send_message(chat["id"], f"✅ تمت إضافة قناة الاشتراك الإجباري: <b>{html.escape(title)}</b>\nتأكد أن البوت مشرف في القناة.")
+                        con.execute("INSERT INTO channels(chat_id,title,invite_url) VALUES(?,?,?)", (cid, title, invite_url))
+                        con.execute("INSERT OR IGNORE INTO broadcast_chats(chat_id,title,chat_type,first_seen,last_seen) VALUES(?,?,?,?,?)",
+                                    (int(cid), title, "channel", now(), now()))
+                    send_message(chat["id"], f"✅ تمت الإضافة بعد التأكد أن البوت مشرف.\\n<b>{html.escape(title)}</b>\\n<code>{cid}</code>")
                 except sqlite3.IntegrityError:
-                    send_message(chat["id"], "هذه القناة مضافة مسبقاً.")
+                    send_message(chat["id"], "القناة مضافة مسبقاً.")
                 except Exception as exc:
-                    send_message(chat["id"], f"❌ تعذرت إضافة القناة: {html.escape(str(exc))}")
+                    send_message(chat["id"], f"❌ لم تتم الإضافة: {html.escape(str(exc))}")
                 return
             if text.startswith("/delchannel"):
                 parts = text.split(maxsplit=1)
@@ -427,8 +484,42 @@ def handle_update(update):
                     destinations = con.execute("SELECT COUNT(*) FROM broadcast_chats").fetchone()[0]
                 send_message(chat["id"], f"📊 <b>إحصائيات البوت</b>\\nالمستخدمون: {stats['users']}\\nالملفات: {stats['files']}\\nالتحميلات: {stats['downloads']}\\nالمجموعات والقنوات المسجلة: {destinations}")
                 return
+            if text.startswith("/checkchannel"):
+                lines = ["🧪 <b>فحص القنوات</b>"]
+                for ch in get_required_channels():
+                    try:
+                        info = channel_diagnostics(ch["chat_id"])
+                        lines.append("✅ {} — البوت مشرف".format(html.escape(info.get("title") or ch["chat_id"])))
+                    except Exception as exc:
+                        lines.append("❌ {} — {}".format(html.escape(ch["title"]), html.escape(str(exc)[:180])))
+                send_message(chat["id"], "\\n".join(lines) if len(lines) > 1 else "لا توجد قنوات مضافة.")
+                return
+            if text.startswith("/ban") or text.startswith("/unban"):
+                parts = text.split(maxsplit=1)
+                if len(parts) != 2 or not parts[1].isdigit():
+                    send_message(chat["id"], "الاستخدام: /ban USER_ID أو /unban USER_ID")
+                    return
+                with db() as con:
+                    row = con.execute("SELECT user_id FROM users WHERE user_id=?", (int(parts[1]),)).fetchone()
+                    if not row:
+                        send_message(chat["id"], "المستخدم غير موجود في قاعدة البيانات.")
+                        return
+                    value = 1 if text.startswith("/ban") else 0
+                    con.execute("UPDATE users SET is_blocked=? WHERE user_id=?", (value, int(parts[1])))
+                send_message(chat["id"], "تم حظر المستخدم." if value else "تم فك الحظر.")
+                return
+            if text.startswith("/maintenance"):
+                parts = text.split(maxsplit=1)
+                if len(parts) != 2 or parts[1].lower() not in ("on", "off"):
+                    send_message(chat["id"], "الاستخدام: /maintenance on أو /maintenance off")
+                    return
+                value = "1" if parts[1].lower() == "on" else "0"
+                with db() as con:
+                    con.execute("INSERT INTO settings(key,value) VALUES('maintenance',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", (value,))
+                send_message(chat["id"], "تم تفعيل الصيانة." if value == "1" else "تم إيقاف الصيانة.")
+                return
             if text.startswith("/admin"):
-                send_message(chat["id"], "🛠 <b>أوامر المدير</b>\\n/addchannel @channel https://t.me/channel — إضافة اشتراك\\n/delchannel @channel — حذف اشتراك\\n/channels — عرض القنوات\\n/broadcast — إذاعة أي نوع رسالة\\n/broadcast بالرد على رسالة — إذاعة الرسالة المحددة\\n/cancel — إلغاء الإذاعة\\n/stats — الإحصائيات")
+                send_message(chat["id"], "🛠 <b>أوامر المدير</b>\\n/addchannel @channel https://t.me/channel — إضافة اشتراك\\n/delchannel @channel — حذف اشتراك\\n/channels — عرض القنوات\\n/broadcast — إذاعة أي نوع رسالة\\n/broadcast بالرد على رسالة — إذاعة الرسالة المحددة\\n/cancel — إلغاء الإذاعة\\n/stats — الإحصائيات\\n/checkchannel — فحص القنوات\\n/ban ID و /unban ID\\n/maintenance on|off")
                 return
 
         if text.startswith("/id"):
@@ -444,12 +535,26 @@ def handle_update(update):
         answer_callback(cb["id"])
         if data.startswith("verify:"):
             token = data.split(":", 1)[1]
-            if check_subscription(user_id):
-                send_message(chat_id, "✅ تم التحقق بنجاح! هذا ملفك:")
+            ok, failed = check_subscription_details(user_id)
+            message_id = cb.get("message", {}).get("message_id")
+            if ok:
+                answer_callback(cb["id"], "تم التحقق بنجاح ✅")
+                if message_id:
+                    try:
+                        edit_message_text(chat_id, message_id, "✅ <b>تم التحقق بنجاح! جاري إرسال الملف...</b>")
+                    except Exception:
+                        pass
                 deliver_file(chat_id, token, user_id)
             else:
-                send_message(chat_id, "❌ لم يكتمل الاشتراك بعد. اشترك في كل القنوات ثم اضغط تحقق مرة أخرى.",
-                             subscription_keyboard(token))
+                answer_callback(cb["id"], "راجع القنوات التي لم يكتمل الاشتراك فيها.", alert=True)
+                failure = subscription_error_text(failed) + "\\n\\nبعد الانضمام اضغط تحقق مرة أخرى."
+                if message_id:
+                    try:
+                        edit_message_text(chat_id, message_id, failure, subscription_keyboard(token))
+                    except Exception:
+                        send_message(chat_id, failure, subscription_keyboard(token))
+                else:
+                    send_message(chat_id, failure, subscription_keyboard(token))
         elif data == "help":
             send_message(chat_id, "📌 افتح رابط الملف، أكمل الاشتراك الإجباري إن ظهر، ثم استلم الملف تلقائياً.")
         elif data == "myfiles":
@@ -556,14 +661,14 @@ DASH_HTML = """<!doctype html><html lang="ar"><meta charset="utf-8"><meta name="
 {% else %}<p class="muted">لا توجد ملفات حتى الآن.</p>{% endif %}</div>
 <div class="panel"><h2>📢 قنوات الاشتراك الإجباري</h2>
 <form method="post" action="{{url_for('add_channel')}}">
-<div class="row"><div><label>معرّف القناة أو @username</label><input name="chat_id" placeholder="@channel أو -100..." required></div>
+<div class="row"><div><label>معرّف القناة أو @username</label><input name="chat_id" placeholder="@channel أو t.me/channel أو -100123456..." required></div>
 <div><label>اسم القناة</label><input name="title" placeholder="قناة الأخبار"></div></div>
 <label>رابط الانضمام</label><input name="invite_url" placeholder="https://t.me/channel" required>
 <button>إضافة قناة</button></form>
 {% if channels %}<table><tr><th>القناة</th><th>المعرّف</th><th>الرابط</th><th>إجراء</th></tr>{% for c in channels %}
 <tr><td>{{c.title}}</td><td>{{c.chat_id}}</td><td><a href="{{c.invite_url}}">{{c.invite_url}}</a></td>
 <td><form method="post" action="{{url_for('delete_channel',cid=c.id)}}"><button class="danger">حذف</button></form></td></tr>{% endfor %}</table>{% endif %}
-<p class="muted">يجب إضافة البوت مشرفاً في كل قناة حتى يستطيع التحقق من العضوية.</p></div>
+<p class="muted">أدخل @username أو رابط t.me للقناة العامة، أو -100... للقناة الخاصة. سيفحص الموقع صلاحية البوت قبل الحفظ.</p></div>
 <div class="panel"><h2>📣 إذاعة رسالة للمستخدمين</h2><form method="post" action="{{url_for('broadcast')}}">
 <textarea name="message" required placeholder="نص الرسالة..."></textarea><button>إرسال للجميع</button></form></div>
 <div class="panel"><h2>👥 آخر المستخدمين</h2>{% if users %}<table><tr><th>ID</th><th>الاسم</th><th>المعرف</th><th>آخر ظهور</th><th>الحالة</th><th>إجراء</th></tr>
@@ -659,19 +764,24 @@ def delete_file(fid):
 @app.route("/add_channel", methods=["POST"])
 @admin_required
 def add_channel():
-    chat_id = request.form.get("chat_id", "").strip()
-    title = request.form.get("title", "").strip()[:100]
+    raw_id = request.form.get("chat_id", "").strip()
     invite_url = request.form.get("invite_url", "").strip()
-    if not (chat_id and invite_url.startswith("https://t.me/")):
-        flash("أدخل معرف القناة ورابط t.me صحيحاً.")
-    else:
-        try:
-            with db() as con:
-                con.execute("INSERT INTO channels(chat_id,title,invite_url) VALUES(?,?,?)",
-                            (chat_id, title or chat_id, invite_url))
-            flash("تمت إضافة قناة الاشتراك.")
-        except sqlite3.IntegrityError:
-            flash("هذه القناة مضافة مسبقاً.")
+    try:
+        requested = normalize_channel_input(raw_id)
+        if not invite_url.startswith("https://t.me/"):
+            raise ValueError("رابط الانضمام يجب أن يبدأ بـ https://t.me/")
+        info = channel_diagnostics(requested)
+        cid = str(info["id"])
+        title = (request.form.get("title") or info.get("title") or info.get("username") or cid).strip()[:100]
+        with db() as con:
+            con.execute("INSERT INTO channels(chat_id,title,invite_url) VALUES(?,?,?)", (cid, title, invite_url))
+            con.execute("INSERT OR IGNORE INTO broadcast_chats(chat_id,title,chat_type,first_seen,last_seen) VALUES(?,?,?,?,?)",
+                        (int(cid), title, "channel", now(), now()))
+        flash(f"تمت إضافة القناة وفحص صلاحية البوت بنجاح: {title}")
+    except sqlite3.IntegrityError:
+        flash("هذه القناة مضافة مسبقاً.")
+    except Exception as exc:
+        flash(f"تعذرت إضافة القناة: {exc}")
     return redirect(url_for("dashboard"))
 
 
